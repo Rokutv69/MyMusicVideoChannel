@@ -54,10 +54,12 @@ val TextMuted = Color(0xFFC4C4D4)
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(background = BgDark, primary = BrandPink)) {
                 MyMusicVideoChannelApp()
+
             }
         }
     }
