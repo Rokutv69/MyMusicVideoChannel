@@ -52,8 +52,8 @@ val SurfaceDark = Color(0xFF14141E)
 val BrandPink = Color(0xFFE63462)
 val TextMuted = Color(0xFFC4C4D4)
 
+@OptIn(ExperimentalTvMaterial3Api::class)
 class MainActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(background = BgDark, primary = BrandPink)) {
@@ -507,8 +507,7 @@ fun SearchScreen(
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = if (query.isBlank()) "Showing ${filtered.size} music videos" else "Found ${filtered.size} match(es) for "$query"",
-                color = BrandPink,
+text = if (query.isBlank()) "Showing ${filtered.size} music videos" else "Found ${filtered.size} match(es) for '$query'",
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold
             )
