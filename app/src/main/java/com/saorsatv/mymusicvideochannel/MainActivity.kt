@@ -112,9 +112,11 @@ fun MyMusicVideoChannelApp() {
         try {
             val (videos, cats) = FeedRepository.fetchFeed()
             allVideos = videos
-            categories = cats
+                        categories = cats
             heroVideo = videos.firstOrNull()
+            delay(2200)
             isLoading = false
+
         } catch (e: Exception) {
             errorMessage = "Unable to load feed: ${e.message}"
             isLoading = false
