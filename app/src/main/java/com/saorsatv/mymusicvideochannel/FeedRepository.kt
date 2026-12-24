@@ -11,12 +11,11 @@ data class VideoItem(
     val id: String,
     val title: String,
     val artist: String,
+    val songName: String,
     val description: String,
     val genre: String,
-    val genres: List<String>,
-    val year: String,
     val duration: String,
-    val durationSeconds: Int,
+    val year: String,
     val imageUrl: String,
     val videoUrl: String,
     val srtUrl: String,
@@ -31,155 +30,161 @@ object FeedRepository {
     private const val FEED_URL = "https://api.npoint.io/484f82225afad663a9c5.json"
 
     suspend fun fetchFeed(): Pair<List<VideoItem>, List<CategoryRow>> = withContext(Dispatchers.IO) {
-        val connection = (URL(FEED_URL).openConnection() as HttpURLConnection).apply {
+        val conn = (URL(FEED_URL).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 15000
             readTimeout = 15000
+            setRequestProperty("Accept", "application/json")
         }
-        val raw = connection.inputStream.bufferedReader().use { it.readText() }
-        connection.disconnect()
+        val raw = conn.inputStream.bufferedReader().use { it.readText() }
+        conn.disconnect()
 
         val root = JSONObject(raw)
-        val allVideos = mutableListOf<VideoItem>()
+        val videos = mutableListOf<VideoItem>()
         val seenIds = mutableSetOf<String>()
+        val categoryMap = linkedMapOf<String, MutableList<VideoItem>>()
 
-        fun parseItem(obj: JSONObject, fallbackGenre: String): VideoItem? {
+        fun formatDuration(seconds: Int): String {
+            if (seconds <= 0) return ""
+            val m = seconds / 60
+            val s = seconds % 60
+            return "${m}m ${s.toString().padStart(2, '0')}s"
+        }
+
+        fun extractGenres(obj: JSONObject, fallbackCat: String): List<String> {
+            val found = mutableListOf<String>()
+            val gArr = obj.optJSONArray("genres")
+            if (gArr != null) {
+                for (i in 0 until gArr.length()) {
+                    val g = gArr.optString(i).trim()
+                    if (g.isNotBlank() && !g.equals("Music", ignoreCase = true) && !g.equals("Music Videos", ignoreCase = true)) {
+                        found.add(g.replaceFirstChar { it.uppercase() })
+                    }
+                }
+            }
+            val tArr = obj.optJSONArray("tags")
+            if (found.isEmpty() && tArr != null) {
+                for (i in 0 until tArr.length()) {
+                    val t = tArr.optString(i).trim()
+                    if (t.isNotBlank() && !t.equals("Music", ignoreCase = true) && !t.equals("Music Videos", ignoreCase = true)) {
+                        found.add(t.replaceFirstChar { it.uppercase() })
+                    }
+                }
+            }
+            if (found.isEmpty()) {
+                val singleG = obj.optString("genre").trim()
+                if (singleG.isNotBlank() && !singleG.equals("Music", ignoreCase = true)) {
+                    found.add(singleG.replaceFirstChar { it.uppercase() })
+                }
+            }
+            if (found.isEmpty()) {
+                found.add(if (fallbackCat.isNotBlank()) fallbackCat else "Featured")
+            }
+            return found.distinct()
+        }
+
+        fun parseItem(obj: JSONObject, fallbackCat: String) {
             val id = obj.optString("id").ifBlank { obj.optString("title") }
             val title = obj.optString("title").trim()
-            if (title.isBlank()) return null
+            if (title.isBlank()) return
 
-            var videoUrl = obj.optString("videoUrl").ifBlank { obj.optString("url") }
-            var durationSec = obj.optInt("duration", 0)
-            val contentObj = obj.optJSONObject("content")
-            if (contentObj != null) {
-                if (durationSec <= 0) durationSec = contentObj.optInt("duration", 0)
-                val videosArr = contentObj.optJSONArray("videos")
-                if (videosArr != null && videosArr.length() > 0) {
-                    val v0 = videosArr.optJSONObject(0)
-                    if (v0 != null && videoUrl.isBlank()) {
-                        videoUrl = v0.optString("url")
-                    }
-                }
-            }
-            if (videoUrl.isBlank()) return null
+            val parts = title.split(" - ", " – ", limit = 2)
+            val artist = if (parts.size == 2) parts[0].trim() else obj.optString("artist", "Featured Artist").trim()
+            val songName = if (parts.size == 2) parts[1].trim() else title
 
-            val imageUrl = obj.optString("thumbnail")
-                .ifBlank { obj.optString("image") }
-                .ifBlank { obj.optString("poster") }
-                .ifBlank { obj.optString("hdPosterUrl") }
-
-            val description = obj.optString("shortDescription")
+            val desc = obj.optString("shortDescription")
                 .ifBlank { obj.optString("longDescription") }
                 .ifBlank { obj.optString("description") }
-                .ifBlank { "Watch $title in high definition on My Music Video Channel." }
+                .trim()
 
-            val releaseDate = obj.optString("releaseDate")
-            val year = if (releaseDate.length >= 4) releaseDate.take(4) else "2026"
+            val thumb = obj.optString("thumbnail")
+                .ifBlank { obj.optString("hdPosterUrl") }
+                .ifBlank { obj.optString("posterUrl") }
+                .trim()
 
-            val itemGenres = mutableListOf<String>()
-            val genresArr = obj.optJSONArray("genres")
-            if (genresArr != null) {
-                for (i in 0 until genresArr.length()) {
-                    val g = genresArr.optString(i).trim()
-                    if (g.isNotBlank() && !g.equals("Music", ignoreCase = true) && !g.equals("Music Videos", ignoreCase = true)) {
-                        itemGenres.add(g.replaceFirstChar { it.uppercase() })
+            val content = obj.optJSONObject("content")
+            var videoUrl = obj.optString("url").trim()
+            var durationSec = obj.optInt("duration", 0)
+            var srtUrl = ""
+
+            if (content != null) {
+                if (durationSec <= 0) durationSec = content.optInt("duration", 0)
+                val videosArr = content.optJSONArray("videos")
+                if (videosArr != null && videosArr.length() > 0) {
+                    val firstVid = videosArr.optJSONObject(0)
+                    if (firstVid != null) {
+                        videoUrl = firstVid.optString("url").ifBlank { videoUrl }
+                    }
+                }
+                val captionsArr = content.optJSONArray("captions")
+                if (captionsArr != null && captionsArr.length() > 0) {
+                    val firstCap = captionsArr.optJSONObject(0)
+                    if (firstCap != null) {
+                        srtUrl = firstCap.optString("url").trim()
                     }
                 }
             }
-            val tagsArr = obj.optJSONArray("tags")
-            if (itemGenres.isEmpty() && tagsArr != null) {
-                for (i in 0 until tagsArr.length()) {
-                    val t = tagsArr.optString(i).trim()
-                    if (t.isNotBlank() && !t.equals("Music", ignoreCase = true) && !t.equals("Music Videos", ignoreCase = true)) {
-                        itemGenres.add(t.replaceFirstChar { it.uppercase() })
-                    }
-                }
-            }
-            val singleGenre = obj.optString("genre").trim()
-            if (itemGenres.isEmpty() && singleGenre.isNotBlank() && !singleGenre.equals("Music", ignoreCase = true)) {
-                itemGenres.add(singleGenre.replaceFirstChar { it.uppercase() })
-            }
-            if (itemGenres.isEmpty()) {
-                val cleanFallback = if (fallbackGenre.isNotBlank() && !fallbackGenre.equals("Music", ignoreCase = true)) {
-                    fallbackGenre.replaceFirstChar { it.uppercase() }
-                } else {
-                    "Featured Hits"
-                }
-                itemGenres.add(cleanFallback)
-            }
 
-            val artist = if (title.contains(" by ", ignoreCase = true)) {
-                title.substringAfterLast(" by ").trim()
-            } else {
-                obj.optString("artist").trim()
-            }
+            if (videoUrl.isBlank()) return
 
-            val srtUrl = obj.optString("srtUrl").ifBlank {
-                contentObj?.optJSONArray("captions")?.optJSONObject(0)?.optString("url") ?: ""
-            }
+            val releaseDate = obj.optString("releaseDate").trim()
+            val year = if (releaseDate.length >= 4) releaseDate.substring(0, 4) else ""
+            val itemGenres = extractGenres(obj, fallbackCat)
+            val primaryGenre = itemGenres.firstOrNull() ?: "Music"
 
-            return VideoItem(
+            val item = VideoItem(
                 id = id,
                 title = title,
                 artist = artist,
-                description = description,
-                genre = itemGenres.first(),
-                genres = itemGenres.distinct(),
-                year = year,
+                songName = songName,
+                description = desc,
+                genre = primaryGenre,
                 duration = formatDuration(durationSec),
-                durationSeconds = durationSec,
-                imageUrl = imageUrl,
+                year = year,
+                imageUrl = thumb,
                 videoUrl = videoUrl,
                 srtUrl = srtUrl,
             )
+
+            if (seenIds.add(id)) {
+                videos.add(item)
+            }
+            for (g in itemGenres) {
+                val list = categoryMap.getOrPut(g) { mutableListOf() }
+                if (list.none { it.id == id }) {
+                    list.add(item)
+                }
+            }
         }
 
-        val knownKeys = listOf("movies", "shortFormVideos", "musicVideos", "videos", "items")
-        for (key in knownKeys) {
-            val arr = root.optJSONArray(key)
+        val arrayKeys = listOf("shortFormVideos", "movies", "videos", "items", "series", "tvSpecials")
+        for (key in arrayKeys) {
+            val arr: JSONArray? = root.optJSONArray(key)
             if (arr != null) {
                 for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val parsed = parseItem(obj, "") ?: continue
-                    if (seenIds.add(parsed.id)) {
-                        allVideos.add(parsed)
-                    }
+                    val itemObj = arr.optJSONObject(i) ?: continue
+                    parseItem(itemObj, "Music")
                 }
             }
         }
 
-        val keysIter = root.keys()
-        while (keysIter.hasNext()) {
-            val key = keysIter.next()
-            if (key in knownKeys || key in listOf("providerName", "lastUpdated", "language")) continue
-            val arr = root.optJSONArray(key) ?: continue
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val parsed = parseItem(obj, key) ?: continue
-                if (seenIds.add(parsed.id)) {
-                    allVideos.add(parsed)
+        val catsArr = root.optJSONArray("categories")
+        if (catsArr != null && videos.isEmpty()) {
+            for (i in 0 until catsArr.length()) {
+                val catObj = catsArr.optJSONObject(i) ?: continue
+                val catName = catObj.optString("name").ifBlank { catObj.optString("title") }.trim()
+                val itemsArr = catObj.optJSONArray("items") ?: catObj.optJSONArray("videos") ?: continue
+                for (j in 0 until itemsArr.length()) {
+                    val itemObj = itemsArr.optJSONObject(j) ?: continue
+                    parseItem(itemObj, catName)
                 }
             }
         }
 
-        val grouped = linkedMapOf<String, MutableList<VideoItem>>()
-        for (video in allVideos) {
-            for (g in video.genres) {
-                grouped.getOrPut(g) { mutableListOf() }.add(video)
-            }
-        }
-
-        val categories = grouped.entries
+        val sortedRows = categoryMap.entries
             .sortedByDescending { it.value.size }
-            .map { (genreName, list) -> CategoryRow(genreName, list) }
+            .map { CategoryRow(it.key, it.value) }
 
-        Pair(allVideos, categories)
-    }
-
-    private fun formatDuration(totalSeconds: Int): String {
-        if (totalSeconds <= 0) return "3:30"
-        val mins = totalSeconds / 60
-        val secs = totalSeconds % 60
-        return "%d:%02d".format(mins, secs)
+        Pair(videos, sortedRows)
     }
 }
