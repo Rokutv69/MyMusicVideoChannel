@@ -22,10 +22,9 @@
 
         <activity
             android:name=".MainActivity"
-            android:banner="@drawable/tv_banner"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize"
             android:exported="true"
-            android:screenOrientation="sensorLandscape">
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -33,4 +32,5 @@
             </intent-filter>
         </activity>
     </application>
+
 </manifest>

@@ -1,9 +1,9 @@
 package com.saorsatv.mymusicvideochannel
 
+import android.content.Context
 import android.net.Uri
 import android.os.Bundle
-import android.view.ViewGroup
-import android.widget.FrameLayout
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -48,64 +48,72 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 
-private val BgDark = Color(0xFF0A0A10)
-private val SurfaceCard = Color(0xFF161622)
-private val BrandPink = Color(0xFFE63462)
-private val BrandBurgundy = Color(0xFF3E162B)
-private val TextWhite = Color(0xFFFFFFFF)
-private val TextSoftWhite = Color(0xFFEAEAF2)
-private val TextMeta = Color(0xFFB8B8CC)
-
-enum class AppTab { HOME, MY_LIST, SEARCH }
+val BgDark = Color(0xFF0B0B10)
+val BgCard = Color(0xFF151520)
+val BrandPink = Color(0xFFE63462)
+val BrandBurgundy = Color(0xFF3E1226)
+val TextPrimary = Color(0xFFFFFFFF)
+val TextSecondary = Color(0xFFE2E2EE)
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme(
-                colorScheme = darkColorScheme(
-                    background = BgDark,
-                    surface = SurfaceCard,
-                    primary = BrandPink,
-                    onPrimary = TextWhite,
-                    onBackground = TextWhite,
-                    onSurface = TextWhite,
-                )
-            ) {
+            MaterialTheme(colorScheme = darkColorScheme(background = BgDark, primary = BrandPink)) {
                 MyMusicVideoChannelApp()
             }
         }
     }
 }
 
+enum class NavTab { HOME, MY_LIST, SEARCH }
+
 @Composable
 fun MyMusicVideoChannelApp() {
     val context = LocalContext.current
-    var showSplash by remember { mutableStateOf(true) }
+    val prefs = remember { context.getSharedPreferences("mmvc_prefs", Context.MODE_PRIVATE) }
+
     var allVideos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
     var categories by remember { mutableStateOf<List<CategoryRow>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    var activeTab by remember { mutableStateOf(AppTab.HOME) }
+    var activeTab by remember { mutableStateOf(NavTab.HOME) }
     var heroVideo by remember { mutableStateOf<VideoItem?>(null) }
     var detailsVideo by remember { mutableStateOf<VideoItem?>(null) }
     var playingQueue by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
     var playingIndex by remember { mutableIntStateOf(0) }
-    var myListIds by remember { mutableStateOf(FeedRepository.getMyListIds(context)) }
 
-    LaunchedEffect(Unit) {
-        delay(2200)
-        showSplash = false
+    var myListIds by remember {
+        mutableStateOf(prefs.getStringSet("my_list_ids", emptySet())?.toSet() ?: emptySet())
+    }
+
+    fun toggleMyList(video: VideoItem) {
+        val updated = if (myListIds.contains(video.id)) {
+            myListIds - video.id
+        } else {
+            myListIds + video.id
+        }
+        myListIds = updated
+        prefs.edit().putStringSet("my_list_ids", updated).apply()
+    }
+
+    fun startPlayback(video: VideoItem) {
+        val sameGenre = allVideos.filter { it.genre.equals(video.genre, ignoreCase = true) }
+        val others = allVideos.filterNot { it.genre.equals(video.genre, ignoreCase = true) }
+        val queue = (sameGenre + others).distinctBy { it.id }
+        val startIdx = queue.indexOfFirst { it.id == video.id }.coerceAtLeast(0)
+        playingQueue = queue
+        playingIndex = startIdx
     }
 
     LaunchedEffect(Unit) {
         try {
-            val loaded = FeedRepository.fetchCatalog()
-            allVideos = loaded
-            categories = FeedRepository.buildCategories(loaded)
-            heroVideo = loaded.firstOrNull()
+            val (videos, cats) = FeedRepository.fetchFeed()
+            allVideos = videos
+            categories = cats
+            heroVideo = videos.firstOrNull()
             isLoading = false
         } catch (e: Exception) {
             errorMessage = "Unable to load feed: ${e.message}"
@@ -113,160 +121,119 @@ fun MyMusicVideoChannelApp() {
         }
     }
 
-    if (showSplash) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(BrandBurgundy),
-            contentAlignment = Alignment.Center
-        ) {
-            Image(
-                painter = painterResource(id = R.drawable.splash_bg),
-                contentDescription = "Splash Screen",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-            CircularProgressIndicator(
-                color = TextWhite,
-                strokeWidth = 3.dp,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 36.dp)
-                    .size(30.dp)
-            )
-        }
-        return
-    }
-
     if (playingQueue.isNotEmpty()) {
         BackHandler { playingQueue = emptyList() }
         ContinuousPlayerScreen(
             queue = playingQueue,
             startIndex = playingIndex,
-            onClose = { playingQueue = emptyList() },
+            onExit = { playingQueue = emptyList() },
         )
         return
     }
 
     if (detailsVideo != null) {
-        val selected = detailsVideo!!
+        val currentDetails = detailsVideo!!
         BackHandler { detailsVideo = null }
         DetailsScreen(
-            video = selected,
+            video = currentDetails,
             allVideos = allVideos,
-            isInMyList = myListIds.contains(selected.id),
-            onToggleMyList = { myListIds = FeedRepository.toggleMyList(context, selected.id) },
-            onPlay = { startVideo ->
-                val sameGenre = allVideos.filter { it.genre == startVideo.genre }
-                val rest = allVideos.filter { it.genre != startVideo.genre }
-                val queue = (sameGenre + rest).distinctBy { it.id }
-                val idx = queue.indexOfFirst { it.id == startVideo.id }.coerceAtLeast(0)
-                playingQueue = queue
-                playingIndex = idx
-            },
-            onSelectRelated = { related -> detailsVideo = related },
+            isInMyList = myListIds.contains(currentDetails.id),
+            onPlay = { startPlayback(currentDetails) },
+            onToggleMyList = { toggleMyList(currentDetails) },
             onBack = { detailsVideo = null },
+            onSelectRelated = { related -> detailsVideo = related },
         )
         return
     }
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(BgDark)
     ) {
+        TopNavBar(
+            activeTab = activeTab,
+            onSelectTab = { activeTab = it },
+        )
+
         when {
             isLoading -> {
-                CircularProgressIndicator(
-                    color = BrandPink,
-                    modifier = Modifier.align(Alignment.Center),
-                )
-            }
-            errorMessage != null -> {
-                Text(
-                    text = errorMessage!!,
-                    color = TextWhite,
-                    fontSize = 16.sp,
-                    modifier = Modifier.align(Alignment.Center),
-                )
-            }
-            else -> {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    TopNavBar(
-                        activeTab = activeTab,
-                        onSelectTab = { activeTab = it },
-                    )
-                    when (activeTab) {
-                        AppTab.HOME -> HomeScreen(
-                            hero = heroVideo,
-                            categories = categories,
-                            onOpenDetails = { detailsVideo = it },
-                            onFocusItem = { heroVideo = it },
-                        )
-                        AppTab.MY_LIST -> MyListScreen(
-                            videos = allVideos.filter { myListIds.contains(it.id) },
-                            onOpenDetails = { detailsVideo = it },
-                        )
-                        AppTab.SEARCH -> SearchScreen(
-                            allVideos = allVideos,
-                            onOpenDetails = { detailsVideo = it },
-                        )
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = BrandPink)
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text("Loading Music Videos...", color = Color.White, fontSize = 18.sp)
                     }
                 }
+            }
+            errorMessage != null -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(errorMessage ?: "Error loading videos", color = Color.White, fontSize = 18.sp)
+                }
+            }
+            activeTab == NavTab.HOME -> {
+                HomeScreen(
+                    hero = heroVideo ?: allVideos.firstOrNull(),
+                    categories = categories,
+                    onOpenDetails = { detailsVideo = it },
+                    onFocusItem = { heroVideo = it },
+                )
+            }
+            activeTab == NavTab.MY_LIST -> {
+                val saved = allVideos.filter { myListIds.contains(it.id) }
+                MyListScreen(
+                    items = saved,
+                    onOpenDetails = { detailsVideo = it },
+                )
+            }
+            activeTab == NavTab.SEARCH -> {
+                SearchScreen(
+                    allVideos = allVideos,
+                    onOpenDetails = { detailsVideo = it },
+                )
             }
         }
     }
 }
 
 @Composable
-fun TopNavBar(activeTab: AppTab, onSelectTab: (AppTab) -> Unit) {
+fun TopNavBar(activeTab: NavTab, onSelectTab: (NavTab) -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 28.dp, vertical = 12.dp),
+            .padding(horizontal = 32.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.weight(1f)
-        ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Image(
                 painter = painterResource(id = R.drawable.header_emblem),
-                contentDescription = "Channel Logo",
-                contentScale = ContentScale.Crop,
+                contentDescription = "Logo",
                 modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
+                    .size(38.dp)
+                    .clip(CircleShape),
+                contentScale = ContentScale.Crop,
             )
             Spacer(modifier = Modifier.width(12.dp))
             Text(
                 text = "MY MUSIC VIDEO CHANNEL",
-                color = TextWhite,
-                fontSize = 15.sp,
+                color = Color.White,
+                fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
             )
         }
 
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(SurfaceCard)
-                .border(1.dp, Color(0xFF2B2B3D), RoundedCornerShape(10.dp))
+                .background(Color(0xFF14141F), RoundedCornerShape(10.dp))
+                .border(1.dp, Color(0xFF2D2D42), RoundedCornerShape(10.dp))
                 .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            NavPill(label = "Home", selected = activeTab == AppTab.HOME) {
-                onSelectTab(AppTab.HOME)
-            }
-            NavPill(label = "My List", selected = activeTab == AppTab.MY_LIST) {
-                onSelectTab(AppTab.MY_LIST)
-            }
-            NavPill(label = "Search", selected = activeTab == AppTab.SEARCH) {
-                onSelectTab(AppTab.SEARCH)
-            }
+            NavPill("Home", activeTab == NavTab.HOME) { onSelectTab(NavTab.HOME) }
+            NavPill("My List", activeTab == NavTab.MY_LIST) { onSelectTab(NavTab.MY_LIST) }
+            NavPill("Search", activeTab == NavTab.SEARCH) { onSelectTab(NavTab.SEARCH) }
         }
     }
 }
@@ -276,29 +243,29 @@ fun NavPill(label: String, selected: Boolean, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val bgColor = when {
         selected -> BrandPink
-        focused -> Color(0xFF2A2A3E)
+        focused -> Color(0xFF2B2B3F)
         else -> Color.Transparent
     }
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(7.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(bgColor)
             .border(
-                width = if (focused && !selected) 2.dp else 0.dp,
-                color = TextWhite,
-                shape = RoundedCornerShape(7.dp),
+                width = if (focused) 2.dp else 0.dp,
+                color = if (focused) Color.White else Color.Transparent,
+                shape = RoundedCornerShape(8.dp),
             )
             .onFocusChanged { focused = it.isFocused }
             .focusable()
             .clickable { onClick() }
-            .padding(horizontal = 20.dp, vertical = 8.dp),
+            .padding(horizontal = 18.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            color = TextWhite,
+            color = Color.White,
             fontSize = 14.sp,
-            fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.SemiBold,
+            fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
         )
     }
 }
@@ -312,22 +279,21 @@ fun HomeScreen(
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 28.dp),
+        contentPadding = PaddingValues(bottom = 32.dp),
     ) {
         if (hero != null) {
             item(key = "hero") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(210.dp)
-                        .padding(horizontal = 28.dp)
+                        .height(250.dp)
+                        .padding(horizontal = 32.dp)
                 ) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
                             .fillMaxWidth(0.58f)
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(10.dp))
                     ) {
                         AsyncImage(
                             model = hero.imageUrl,
@@ -341,7 +307,7 @@ fun HomeScreen(
                                 .background(
                                     Brush.horizontalGradient(
                                         0.0f to BgDark,
-                                        0.20f to BgDark.copy(alpha = 0.85f),
+                                        0.22f to BgDark.copy(alpha = 0.85f),
                                         0.55f to Color.Transparent,
                                         1.0f to Color.Transparent,
                                     )
@@ -353,8 +319,8 @@ fun HomeScreen(
                                 .background(
                                     Brush.verticalGradient(
                                         0.0f to BgDark.copy(alpha = 0.50f),
-                                        0.22f to Color.Transparent,
-                                        0.78f to Color.Transparent,
+                                        0.20f to Color.Transparent,
+                                        0.80f to Color.Transparent,
                                         1.0f to BgDark,
                                     )
                                 )
@@ -364,22 +330,23 @@ fun HomeScreen(
                     Column(
                         modifier = Modifier
                             .align(Alignment.CenterStart)
-                            .fillMaxWidth(0.46f),
+                            .fillMaxWidth(0.47f)
+                            .padding(vertical = 6.dp),
                         verticalArrangement = Arrangement.Center,
                     ) {
                         Text(
                             text = hero.title,
-                            color = TextWhite,
-                            fontSize = 21.sp,
+                            color = Color.White,
+                            fontSize = 22.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            lineHeight = 25.sp,
+                            lineHeight = 26.sp,
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = hero.description,
-                            color = TextSoftWhite,
+                            color = TextSecondary,
                             fontSize = 13.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -390,7 +357,7 @@ fun HomeScreen(
                             text = listOf(hero.year, hero.genre.lowercase(), hero.duration)
                                 .filter { it.isNotBlank() }
                                 .joinToString("  •  "),
-                            color = TextMeta,
+                            color = Color(0xFFD0D0E2),
                             fontSize = 12.sp,
                         )
                         Spacer(modifier = Modifier.height(10.dp))
@@ -405,7 +372,7 @@ fun HomeScreen(
         }
 
         items(categories, key = { it.title }) { category ->
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             GenreRow(
                 category = category,
                 onOpenDetails = onOpenDetails,
@@ -425,32 +392,32 @@ fun GenreRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 28.dp),
+                .padding(horizontal = 32.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = category.title,
-                color = TextWhite,
-                fontSize = 17.sp,
+                color = Color.White,
+                fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f),
             )
             Text(
                 text = "${category.items.size} videos",
-                color = TextMeta,
+                color = Color(0xFFC2C2D6),
                 fontSize = 13.sp,
             )
         }
         Spacer(modifier = Modifier.height(8.dp))
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 28.dp),
+            contentPadding = PaddingValues(horizontal = 32.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            items(category.items, key = { it.id }) { item ->
-                VideoThumbnailCard(
+            items(category.items, key = { "${category.title}_${it.id}" }) { item ->
+                VideoCard(
                     item = item,
                     onClick = { onOpenDetails(item) },
-                    onFocused = { onFocusItem(item) },
+                    onFocus = { onFocusItem(item) },
                 )
             }
         }
@@ -458,26 +425,26 @@ fun GenreRow(
 }
 
 @Composable
-fun VideoThumbnailCard(
+fun VideoCard(
     item: VideoItem,
     onClick: () -> Unit,
-    onFocused: () -> Unit = {},
+    onFocus: () -> Unit = {},
 ) {
-    var isFocused by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
-            .width(196.dp)
+            .width(210.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(SurfaceCard)
+            .background(BgCard)
             .border(
-                width = if (isFocused) 3.dp else 1.dp,
-                color = if (isFocused) TextWhite else Color(0xFF262636),
+                width = if (focused) 3.dp else 1.dp,
+                color = if (focused) Color.White else Color(0xFF282838),
                 shape = RoundedCornerShape(8.dp),
             )
             .onFocusChanged {
-                isFocused = it.isFocused
-                if (it.isFocused) onFocused()
+                focused = it.isFocused
+                if (it.isFocused) onFocus()
             }
             .focusable()
             .clickable { onClick() }
@@ -485,7 +452,7 @@ fun VideoThumbnailCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(106.dp)
+                .height(118.dp)
         ) {
             AsyncImage(
                 model = item.imageUrl,
@@ -497,26 +464,61 @@ fun VideoThumbnailCard(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(6.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(Color(0xDD000000))
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                    .background(Color(0xD9000000), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
                 Text(
                     text = item.duration,
-                    color = TextWhite,
-                    fontSize = 10.sp,
+                    color = Color.White,
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                 )
             }
         }
         Text(
             text = item.title,
-            color = TextWhite,
-            fontSize = 12.sp,
+            color = if (focused) BrandPink else Color.White,
+            fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+        )
+    }
+}
+
+@Composable
+fun TvActionButton(
+    label: String,
+    isPrimary: Boolean = false,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bgColor = when {
+        focused -> Color(0xFFFF4D7D)
+        isPrimary -> BrandPink
+        else -> Color(0xFF242436)
+    }
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(bgColor)
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) Color.White else Color(0xFF454560),
+                shape = RoundedCornerShape(8.dp),
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .focusable()
+            .clickable { onClick() }
+            .padding(horizontal = 18.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = Color.White,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Bold,
         )
     }
 }
@@ -526,56 +528,38 @@ fun DetailsScreen(
     video: VideoItem,
     allVideos: List<VideoItem>,
     isInMyList: Boolean,
+    onPlay: () -> Unit,
     onToggleMyList: () -> Unit,
-    onPlay: (VideoItem) -> Unit,
-    onSelectRelated: (VideoItem) -> Unit,
     onBack: () -> Unit,
+    onSelectRelated: (VideoItem) -> Unit,
 ) {
-    val sameArtist = remember(video, allVideos) {
-        allVideos.filter { it.id != video.id && it.artist.equals(video.artist, ignoreCase = true) }
-    }
-    val relatedVideos = remember(video, allVideos) {
-        if (sameArtist.isNotEmpty()) sameArtist
-        else allVideos.filter { it.id != video.id && it.genre == video.genre }.ifEmpty {
-            allVideos.filter { it.id != video.id }
+    val byArtist = remember(video, allVideos) {
+        if (video.artist.isNotBlank()) {
+            allVideos.filter { it.id != video.id && it.artist.equals(video.artist, ignoreCase = true) }
+        } else {
+            emptyList()
         }
     }
-    val relatedHeading = if (sameArtist.isNotEmpty()) "More by ${video.artist}" else "More in ${video.genre}"
+    val relatedVideos = remember(video, allVideos, byArtist) {
+        if (byArtist.isNotEmpty()) {
+            byArtist
+        } else {
+            allVideos.filter { it.id != video.id && it.genre.equals(video.genre, ignoreCase = true) }.take(15)
+        }
+    }
+    val relatedHeading = if (byArtist.isNotEmpty()) "More by ${video.artist}" else "More in ${video.genre}"
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(BgDark)
-            .padding(horizontal = 28.dp, vertical = 16.dp),
-        contentPadding = PaddingValues(bottom = 24.dp),
+            .background(BgDark),
+        contentPadding = PaddingValues(32.dp),
     ) {
-        item(key = "header") {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Image(
-                    painter = painterResource(id = R.drawable.header_emblem),
-                    contentDescription = "Logo",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = "MY MUSIC VIDEO CHANNEL",
-                    color = TextWhite,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp,
-                )
-            }
-            Spacer(modifier = Modifier.height(14.dp))
-        }
-
-        item(key = "main") {
+        item(key = "details_top") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(24.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 AsyncImage(
                     model = video.imageUrl,
@@ -583,60 +567,65 @@ fun DetailsScreen(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .width(340.dp)
-                        .height(195.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .border(2.dp, Color(0xFF34344A), RoundedCornerShape(10.dp)),
+                        .height(192.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .border(2.dp, Color(0xFF3A3A52), RoundedCornerShape(12.dp)),
                 )
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = video.title,
-                        color = TextWhite,
-                        fontSize = 22.sp,
+                        color = Color.White,
+                        fontSize = 24.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "${video.artist}  •  ${video.genre}  •  ${video.year}  •  ${video.duration}  •  HD 1080p",
-                        color = TextMeta,
-                        fontSize = 13.sp,
+                        text = listOf(video.year, video.genre, video.duration, "HD 1080p")
+                            .filter { it.isNotBlank() }
+                            .joinToString("  •  "),
+                        color = Color(0xFFD0D0E2),
+                        fontSize = 14.sp,
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
                         text = video.description,
-                        color = TextSoftWhite,
+                        color = TextSecondary,
                         fontSize = 14.sp,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                         lineHeight = 19.sp,
                     )
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        TvActionButton(label = "Play Video", isPrimary = true) { onPlay(video) }
+                        TvActionButton(label = "Play Video", isPrimary = true, onClick = onPlay)
                         TvActionButton(
                             label = if (isInMyList) "✓ In My List" else "+ Add to My List",
                             isPrimary = false,
-                        ) { onToggleMyList() }
-                        TvActionButton(label = "Back", isPrimary = false) { onBack() }
+                            onClick = onToggleMyList,
+                        )
+                        TvActionButton(label = "Back", isPrimary = false, onClick = onBack)
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(20.dp))
         }
 
-        item(key = "related") {
-            Text(
-                text = relatedHeading,
-                color = TextWhite,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold,
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                items(relatedVideos.take(12), key = { it.id }) { rel ->
-                    VideoThumbnailCard(item = rel, onClick = { onSelectRelated(rel) })
+        if (relatedVideos.isNotEmpty()) {
+            item(key = "related_row") {
+                Spacer(modifier = Modifier.height(24.dp))
+                Text(
+                    text = relatedHeading,
+                    color = Color.White,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    items(relatedVideos, key = { "rel_${it.id}" }) { rel ->
+                        VideoCard(item = rel, onClick = { onSelectRelated(rel) })
+                    }
                 }
             }
         }
@@ -644,68 +633,38 @@ fun DetailsScreen(
 }
 
 @Composable
-fun TvActionButton(label: String, isPrimary: Boolean, onClick: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-    val bg = when {
-        focused && isPrimary -> Color(0xFFFF4D79)
-        focused -> Color(0xFF32324A)
-        isPrimary -> BrandPink
-        else -> SurfaceCard
-    }
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(bg)
-            .border(
-                width = if (focused) 2.dp else 1.dp,
-                color = if (focused) TextWhite else if (isPrimary) BrandPink else Color(0xFF3A3A52),
-                shape = RoundedCornerShape(8.dp),
-            )
-            .onFocusChanged { focused = it.isFocused }
-            .focusable()
-            .clickable { onClick() }
-            .padding(horizontal = 18.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            color = TextWhite,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
-        )
-    }
-}
-
-@Composable
-fun MyListScreen(videos: List<VideoItem>, onOpenDetails: (VideoItem) -> Unit) {
+fun MyListScreen(
+    items: List<VideoItem>,
+    onOpenDetails: (VideoItem) -> Unit,
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 28.dp, vertical = 8.dp),
+            .padding(horizontal = 32.dp, vertical = 12.dp)
     ) {
         Text(
-            text = "My Saved List (${videos.size})",
-            color = TextWhite,
-            fontSize = 20.sp,
+            text = "My List (${items.size})",
+            color = Color.White,
+            fontSize = 22.sp,
             fontWeight = FontWeight.Bold,
         )
         Spacer(modifier = Modifier.height(14.dp))
-        if (videos.isEmpty()) {
+        if (items.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    text = "Your list is empty. Open any video and click '+ Add to My List'.",
-                    color = TextSoftWhite,
+                    text = "Your list is empty. Open any music video and press + Add to My List.",
+                    color = TextSecondary,
                     fontSize = 16.sp,
                 )
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 190.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                columns = GridCells.Adaptive(minSize = 210.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                items(videos, key = { it.id }) { item ->
-                    VideoThumbnailCard(item = item, onClick = { onOpenDetails(item) })
+                items(items, key = { "mylist_${it.id}" }) { item ->
+                    VideoCard(item = item, onClick = { onOpenDetails(item) })
                 }
             }
         }
@@ -713,28 +672,34 @@ fun MyListScreen(videos: List<VideoItem>, onOpenDetails: (VideoItem) -> Unit) {
 }
 
 @Composable
-fun SearchScreen(allVideos: List<VideoItem>, onOpenDetails: (VideoItem) -> Unit) {
+fun SearchScreen(
+    allVideos: List<VideoItem>,
+    onOpenDetails: (VideoItem) -> Unit,
+) {
     var query by remember { mutableStateOf("") }
     val filtered = remember(query, allVideos) {
-        if (query.isBlank()) allVideos
-        else allVideos.filter {
-            it.title.contains(query, ignoreCase = true) ||
-                it.artist.contains(query, ignoreCase = true) ||
-                it.genre.contains(query, ignoreCase = true)
+        if (query.isBlank()) {
+            allVideos.take(24)
+        } else {
+            allVideos.filter {
+                it.title.contains(query, ignoreCase = true) ||
+                    it.artist.contains(query, ignoreCase = true) ||
+                    it.genre.contains(query, ignoreCase = true)
+            }
         }
     }
 
     Row(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 28.dp, vertical = 8.dp),
+            .padding(horizontal = 32.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(24.dp),
     ) {
-        Column(modifier = Modifier.width(260.dp)) {
+        Column(modifier = Modifier.width(320.dp)) {
             Text(
                 text = "Search Music Videos",
-                color = TextWhite,
-                fontSize = 19.sp,
+                color = Color.White,
+                fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
             )
             Spacer(modifier = Modifier.height(10.dp))
@@ -742,39 +707,38 @@ fun SearchScreen(allVideos: List<VideoItem>, onOpenDetails: (VideoItem) -> Unit)
                 value = query,
                 onValueChange = { query = it },
                 singleLine = true,
-                placeholder = { Text("Song, artist, or genre...", color = TextMeta) },
+                placeholder = { Text("Song title, artist, or genre...", color = Color(0xFFB0B0C4)) },
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = TextWhite,
-                    unfocusedTextColor = TextWhite,
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
                     focusedBorderColor = BrandPink,
-                    unfocusedBorderColor = Color(0xFF3A3A52),
-                    focusedContainerColor = SurfaceCard,
-                    unfocusedContainerColor = SurfaceCard,
-                    cursorColor = TextWhite,
+                    unfocusedBorderColor = Color(0xFF454560),
+                    focusedContainerColor = BgCard,
+                    unfocusedContainerColor = BgCard,
                 ),
                 modifier = Modifier.fillMaxWidth(),
             )
-            if (query.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+            if (query.isNotBlank()) {
                 TvActionButton(label = "Clear Search", isPrimary = false) { query = "" }
             }
         }
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = if (query.isBlank()) "All Music Videos (${filtered.size})" else "Results for '$query' (${filtered.size})",
-                color = TextWhite,
-                fontSize = 16.sp,
+                text = if (query.isBlank()) "Showing ${filtered.size} music videos" else "Found ${filtered.size} match(es) for '$query'",
+                color = Color.White,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
             )
             Spacer(modifier = Modifier.height(10.dp))
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 185.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                columns = GridCells.Adaptive(minSize = 200.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                items(filtered, key = { it.id }) { item ->
-                    VideoThumbnailCard(item = item, onClick = { onOpenDetails(item) })
+                items(filtered, key = { "search_${it.id}" }) { item ->
+                    VideoCard(item = item, onClick = { onOpenDetails(item) })
                 }
             }
         }
@@ -782,13 +746,17 @@ fun SearchScreen(allVideos: List<VideoItem>, onOpenDetails: (VideoItem) -> Unit)
 }
 
 @Composable
-fun ContinuousPlayerScreen(queue: List<VideoItem>, startIndex: Int, onClose: () -> Unit) {
+fun ContinuousPlayerScreen(
+    queue: List<VideoItem>,
+    startIndex: Int,
+    onExit: () -> Unit,
+) {
     val context = LocalContext.current
     var currentIndex by remember { mutableIntStateOf(startIndex) }
     var showUpNext by remember { mutableStateOf(false) }
 
     val currentVideo = queue.getOrNull(currentIndex) ?: return
-    val nextVideo = queue.getOrNull((currentIndex + 1) % queue.size)
+    val nextVideo = if (queue.size > 1) queue[(currentIndex + 1) % queue.size] else null
 
     val exoPlayer = remember {
         ExoPlayer.Builder(context).build().apply {
@@ -796,23 +764,9 @@ fun ContinuousPlayerScreen(queue: List<VideoItem>, startIndex: Int, onClose: () 
         }
     }
 
-    LaunchedEffect(currentIndex) {
-        showUpNext = false
-        val mediaBuilder = MediaItem.Builder().setUri(currentVideo.videoUrl)
-        if (currentVideo.srtUrl.isNotBlank()) {
-            val subConfig = MediaItem.SubtitleConfiguration.Builder(Uri.parse(currentVideo.srtUrl))
-                .setMimeType(MimeTypes.APPLICATION_SUBRIP)
-                .setLanguage("en")
-                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                .build()
-            mediaBuilder.setSubtitleConfigurations(listOf(subConfig))
-        }
-        exoPlayer.setMediaItem(mediaBuilder.build())
-        exoPlayer.prepare()
-        exoPlayer.playWhenReady = true
-    }
-
-    DisposableEffect(exoPlayer) {
+    DisposableEffect(Unit) {
+        val activity = context as? ComponentActivity
+        activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED && queue.isNotEmpty()) {
@@ -822,17 +776,35 @@ fun ContinuousPlayerScreen(queue: List<VideoItem>, startIndex: Int, onClose: () 
         }
         exoPlayer.addListener(listener)
         onDispose {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             exoPlayer.removeListener(listener)
             exoPlayer.release()
         }
     }
 
     LaunchedEffect(currentIndex) {
+        showUpNext = false
+        val item = queue.getOrNull(currentIndex) ?: return@LaunchedEffect
+        val mediaBuilder = MediaItem.Builder().setUri(item.videoUrl)
+        if (item.srtUrl.isNotBlank()) {
+            val subtitle = MediaItem.SubtitleConfiguration.Builder(Uri.parse(item.srtUrl))
+                .setMimeType(MimeTypes.APPLICATION_SUBRIP)
+                .setLanguage("en")
+                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                .build()
+            mediaBuilder.setSubtitleConfigurations(listOf(subtitle))
+        }
+        exoPlayer.setMediaItem(mediaBuilder.build())
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = true
+    }
+
+    LaunchedEffect(currentIndex) {
         while (true) {
-            delay(1000)
+            delay(1000L)
             val dur = exoPlayer.duration
             val pos = exoPlayer.currentPosition
-            if (dur > 0 && (dur - pos) in 1..10_000) {
+            if (dur > 15000L && pos > 0L && (dur - pos) <= 10000L && nextVideo != null) {
                 showUpNext = true
             }
         }
@@ -841,17 +813,13 @@ fun ContinuousPlayerScreen(queue: List<VideoItem>, startIndex: Int, onClose: () 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(Color.Black)
     ) {
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     player = exoPlayer
                     useController = true
-                    layoutParams = FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                    )
                 }
             },
             modifier = Modifier.fillMaxSize(),
@@ -862,37 +830,25 @@ fun ContinuousPlayerScreen(queue: List<VideoItem>, startIndex: Int, onClose: () 
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(28.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xEE14141F))
-                    .border(2.dp, BrandPink, RoundedCornerShape(10.dp))
-                    .padding(12.dp),
+                    .background(Color(0xE6141422), RoundedCornerShape(12.dp))
+                    .border(2.dp, BrandPink, RoundedCornerShape(12.dp))
+                    .padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                AsyncImage(
-                    model = nextVideo.imageUrl,
-                    contentDescription = nextVideo.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .width(120.dp)
-                        .height(68.dp)
-                        .clip(RoundedCornerShape(6.dp)),
-                )
-                Column(modifier = Modifier.width(220.dp)) {
-                    Text(
-                        text = "UP NEXT",
-                        color = BrandPink,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
+                Column(modifier = Modifier.widthIn(max = 260.dp)) {
+                    Text("UP NEXT", color = BrandPink, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     Text(
                         text = nextVideo.title,
-                        color = TextWhite,
+                        color = Color.White,
                         fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+                TvActionButton(label = "Play Next", isPrimary = true) {
+                    currentIndex = (currentIndex + 1) % queue.size
                 }
             }
         }
