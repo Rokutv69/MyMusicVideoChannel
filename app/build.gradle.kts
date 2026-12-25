@@ -15,15 +15,26 @@ android {
         versionName = "4.0"
     }
 
+        signingConfigs {
+        create("release") {
+            storeFile = file("release-key.jks")
+            storePassword = System.getenv("KEYSTORE_PASSWORD") ?: "MyMusicChannel2026!"
+            keyAlias = "mymusicchannel"
+            keyPassword = System.getenv("KEYSTORE_PASSWORD") ?: "MyMusicChannel2026!"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
         }
     }
+
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
